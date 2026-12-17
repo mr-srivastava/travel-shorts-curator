@@ -34,7 +34,7 @@ See [GET_RELEVANT_SHORTS.md](./GET_RELEVANT_SHORTS.md) for detailed pipeline doc
 
 ```bash
 # Install dependencies
-yarn install   # or yarn / pnpm
+pnpm install
 
 # Create a .env.local file with required keys
 cat <<EOF > .env.local
@@ -43,7 +43,7 @@ HF_TOKEN=your_huggingface_api_token
 EOF
 
 # Run the development server
-yarn dev
+pnpm dev
 ```
 
 Open <http://localhost:3000> in your browser.
