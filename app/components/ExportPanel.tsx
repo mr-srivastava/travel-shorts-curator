@@ -1,7 +1,8 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Video } from "./VideoCard";
+import { formatViewCount } from "@/lib/utils";
+import type { Video } from "./VideoCard";
 import { Copy, Download } from "lucide-react";
 import { useState } from "react";
 
@@ -10,25 +11,12 @@ interface ExportPanelProps {
     onClose?: () => void;
 }
 
-function formatViewCount(count?: string): string {
-    if (!count) return "0 Views";
-    const num = parseInt(count, 10);
-    if (isNaN(num)) return count;
-    if (num >= 1000000) {
-        return `${(num / 1000000).toFixed(num % 1000000 === 0 ? 0 : 1)}M Views`;
-    }
-    if (num >= 1000) {
-        return `${(num / 1000).toFixed(num % 1000 === 0 ? 0 : 0)}K Views`;
-    }
-    return `${num} Views`;
-}
-
 function transformVideoForExport(video: Video) {
     return {
         videoId: video.id,
         url: video.thumbnail,
         duration: video.duration || 0,
-        views: formatViewCount(video.viewCount),
+        views: formatViewCount(video.viewCount, "0 Views"),
         title: video.title,
         channelInfo: {
             url: video.channelAvatarUrl || null,
@@ -38,7 +26,7 @@ function transformVideoForExport(video: Video) {
     };
 }
 
-export function ExportPanel({ selectedVideos, onClose }: ExportPanelProps) {
+export function ExportPanel({ selectedVideos }: ExportPanelProps) {
     const [copied, setCopied] = useState(false);
     const [downloaded, setDownloaded] = useState(false);
 
@@ -47,10 +35,11 @@ export function ExportPanel({ selectedVideos, onClose }: ExportPanelProps) {
     }
 
     const exportData = selectedVideos.map(transformVideoForExport);
+    const serializeExport = () => JSON.stringify(exportData, null, 2);
 
     const handleCopyToClipboard = async () => {
         try {
-            const jsonString = JSON.stringify(exportData, null, 2);
+            const jsonString = serializeExport();
             await navigator.clipboard.writeText(jsonString);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
@@ -61,7 +50,7 @@ export function ExportPanel({ selectedVideos, onClose }: ExportPanelProps) {
 
     const handleDownloadJSON = () => {
         try {
-            const jsonString = JSON.stringify(exportData, null, 2);
+            const jsonString = serializeExport();
             const blob = new Blob([jsonString], { type: "application/json" });
             const url = URL.createObjectURL(blob);
             const a = document.createElement("a");

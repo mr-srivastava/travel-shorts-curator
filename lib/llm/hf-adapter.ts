@@ -6,23 +6,8 @@ import {
   type BaseChatModelParams,
 } from '@langchain/core/language_models/chat_models';
 import { type BaseMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
-import { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager';
 import { InferenceClient } from '@huggingface/inference';
 
-// Define types for chat generation result
-type ChatGeneration = {
-  text: string;
-  message: AIMessage;
-};
-
-type ChatResult = {
-  generations: ChatGeneration[];
-};
-
-/**
- * Custom HuggingFace Chat Model adapter for LangChain
- * Wraps the HuggingFace Inference API to work with LangChain's ChatModel interface
- */
 export class ChatHuggingFaceAdapter extends BaseChatModel {
   private client: InferenceClient;
   private modelName: string;
@@ -48,16 +33,13 @@ export class ChatHuggingFaceAdapter extends BaseChatModel {
     return 'huggingface_chat';
   }
 
-  async _generate(
-    messages: BaseMessage[],
-    _options?: Record<string, unknown>,
-    _runManager?: CallbackManagerForLLMRun,
-  ): Promise<ChatResult> {
+  async _generate(messages: BaseMessage[]) {
     // Convert LangChain messages to HuggingFace format
     const hfMessages = messages.map((msg) => {
       if (msg instanceof HumanMessage) {
         return { role: 'user' as const, content: msg.content as string };
-      } else if (msg instanceof AIMessage) {
+      }
+      if (msg instanceof AIMessage) {
         return { role: 'assistant' as const, content: msg.content as string };
       }
       // Default to user message for other types
@@ -74,14 +56,7 @@ export class ChatHuggingFaceAdapter extends BaseChatModel {
 
       const text = response.choices?.[0]?.message?.content ?? '';
 
-      const generation: ChatGeneration = {
-        text,
-        message: new AIMessage(text),
-      };
-
-      return {
-        generations: [generation],
-      };
+      return { generations: [{ text, message: new AIMessage(text) }] };
     } catch (error) {
       throw new Error(
         `HuggingFace API error: ${error instanceof Error ? error.message : String(error)}`,

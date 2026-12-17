@@ -1,3 +1,4 @@
+import { formatViewCount } from '@/lib/utils';
 import { PlayCircle, Check } from 'lucide-react';
 import Image from 'next/image';
 
@@ -18,19 +19,6 @@ interface VideoCardProps {
   onSelect: (video: Video) => void;
   isSelected?: boolean;
   onToggleSelect?: (videoId: string) => void;
-}
-
-function formatViewCount(count?: string): string {
-  if (!count) return '';
-  const num = parseInt(count, 10);
-  if (isNaN(num)) return count;
-  if (num >= 1000000) {
-    return `${(num / 1000000).toFixed(num % 1000000 === 0 ? 0 : 1)}M Views`;
-  }
-  if (num >= 1000) {
-    return `${(num / 1000).toFixed(num % 1000 === 0 ? 0 : 0)}K Views`;
-  }
-  return `${num} Views`;
 }
 
 export function VideoCard({ video, onSelect, isSelected = false, onToggleSelect }: VideoCardProps) {
