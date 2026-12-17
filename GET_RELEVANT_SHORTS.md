@@ -1,140 +1,97 @@
-# How We Get Relevant Travel Shorts
+# How Travel Curator ranks videos
 
-Travel Curator fetches YouTube Shorts that are truly relevant to the user's travel query using a LangChain-powered LLM pipeline with HuggingFace inference.
+The [search action](app/actions.ts) returns up to 12 videos for a destination.
+It ranks candidates by relevance, title keywords, and engagement. A low model
+score lowers the rank but doesn't exclude a video. For setup and sample data,
+see the [README](README.md).
 
-## Pipeline Overview
+## From a query to a shortlist
 
-### 1. Query Expansion (LangChain Chain)
+The [search page](app/page.tsx) uses TanStack Query with the search text as
+part of its cache key. It treats results as fresh for one hour. When the
+server receives a request, it returns an empty list for blank input or sample
+cards if `YOUTUBE_API_KEY` is missing. Live searches follow these steps.
 
-The system first expands the user's query into multiple search variations using a LangChain `RunnableSequence`:
+1. **Expand the query.** The [LangChain pipeline](lib/llm/langchain.ts)
+   requests ten travel searches and keeps up to ten strings in response order.
+   If expansion fails, it uses the original query.
+2. **Find candidates.** The action runs the first five available searches
+   sequentially. It appends `#shorts`, sets `videoDuration=short`, and requests
+   up to five videos per search. It deduplicates up to 25 candidates by video
+   ID. These search filters don't guarantee that every result is a Short.
+3. **Fetch metadata.** One video details request retrieves view counts,
+   durations, and channel IDs. The action groups channel IDs into batches of
+   up to 50 to fetch avatars.
+4. **Collect transcripts.** The [YouTube helpers](lib/youtube.ts) use
+   `youtube-transcript` to join and lowercase captions. The action runs up to
+   five transcript requests at once and includes the first 1,000 characters
+   per video. Missing captions leave the title and description available.
+5. **Score the batch.** The model receives the original query and all unique
+   candidates together. The prompt asks it to give relevant travel guides a
+   high score and unrelated videos or wrong destinations a zero. The action
+   matches the returned scores to video IDs.
+6. **Rank the results.** The action sorts by descending final score and keeps
+   the first 12. There's no minimum score.
 
-- **Model**: `Qwen/Qwen2.5-7B-Instruct` via custom `ChatHuggingFaceAdapter`
-- **Temperature**: 0.2 (focused, deterministic)
-- **Prompt**: Generates 10 alternative YouTube search queries focused on travel content (itineraries, places, food, guides, vlogs)
-- **Query Requirements**: All queries MUST include the location/query or be directly about it (prevents generic queries)
-- **Output**: JSON array of queries, parsed with balanced-bracket JSON extraction (no regex)
-- **Retry Logic**: Exponential backoff (3 attempts, 2s→4s→8s delays, max 10s)
-- **Fallback**: Returns original query if expansion fails
+## Ranking formula
 
-### 2. YouTube Data API Search
+The model contributes 70% of the score before the spam penalty. A travel
+keyword in the title and strong engagement can each add up to 15%.
 
-For each expanded query (top 5 used):
-- Search with `videoDuration=short` and `#shorts` suffix
-- Retrieve 5 results per query (max 25 total)
-- Fetch metadata: title, description, thumbnails, channel info
-- Deduplicate results by `videoId`
-
-### 3. Fetch Video Details
-
-- **Statistics**: View counts, duration via YouTube Videos API
-- **Channel Avatars**: Fetched in batches of 50 channels
-- **Transcripts**: Auto-generated captions via parallel fetching (5 concurrent max using `p-limit`)
-  - Up to 1000 chars per transcript
-  - Fallback to empty string if unavailable
-
-### 4. Batch Relevance Scoring (LangChain Chain)
-
-All videos are scored in a single LLM call using another `RunnableSequence`:
-
-- **Model**: `Qwen/Qwen2.5-7B-Instruct`
-- **Temperature**: 0 (fully deterministic scoring)
-- **Input**: Query + formatted video content (ID, title, description, transcript)
-- **Geographic Validation**: Videos about WRONG locations get 0.0 score (e.g., "Tokyo food tour" when query is "Paris")
-- **Scoring Criteria**:
-  - `1.0` = Highly relevant (itinerary, places, food guide, travel tips for the queried location)
-  - `0.5` = Partially relevant (vibes, lifestyle, tangential travel content about the location)
-  - `0.0` = Not relevant (pranks, memes, pure entertainment, OR wrong geographic location)
-- **Output**: JSON with `{id, score}` pairs for each video
-- **Fallback**: Default score of 0.5 for parse failures or missing videos
-
-### 5. Final Scoring Formula
-
-```
-score = (0.7 × LLM_score + 0.15 × keyword_match + 0.15 × engagement) × spam_penalty
+```text
+score = (0.70 × model + 0.15 × keyword + 0.15 × engagement) × penalty
 ```
 
-**Components:**
+- **Model** uses the returned relevance score, or `0.5` for a missing score.
+- **Keyword** is `1` if the lowercased title contains any substring in
+  `TRAVEL_KEYWORDS` from [lib/youtube.ts](lib/youtube.ts). Otherwise it's `0`.
+- **Penalty** is `0.3` if the lowercased title or description contains a
+  substring in `SPAM_INDICATORS` from [app/actions.ts](app/actions.ts).
+  Otherwise it's `1`. Multiple matches apply the penalty only once.
 
-- **LLM Score** (0–1): From batch relevance check
-- **Keyword Match** (0 or 1): Binary boost for travel keywords (flight, hotel, tour, guide, landmark, etc.)
-- **Engagement** (0–1): Enhanced metric combining:
-  - Base engagement: `min(log₁₀(views + 1) / 7, 1)` × 0.6
-  - Velocity: `min(log₁₀(views_per_day + 1) / 5, 1)` × 0.2
-  - Recency boost: `min(exp(-days_since_upload / 60), 1)` × 0.2
-- **Spam Penalty** (0.3 or 1.0): 70% reduction for videos with spam indicators
-  - Spam indicators: prank, challenge, reaction, storytime, grwm, ootd, unboxing, haul, tiktok, meme, compilation, funny, exposed, drama, tea, gossip
+Engagement combines total views, views per day, and recency. The action
+counts missing views as zero and treats uploads as at least one day old.
 
-### 6. Ranking & Selection
-
-- Sort by final score descending
-- Return top 12 videos
-- Results cached in development via React `cache()`
-- Relevance reason displayed: `LLM=X.XX, kw=X, eng=X.XX (XXXd old) [spam]`
-
-## Architecture
-
-```
-lib/llm/
-├── langchain.ts    # LangChain chains (expandQuery, batchRelevanceCheck)
-├── hf-adapter.ts   # ChatHuggingFaceAdapter for @langchain/core
-├── config.ts       # Model config, timeouts, retry settings
-├── types.ts        # TypeScript types
-└── index.ts        # Public exports
-
-app/
-└── actions.ts      # Server actions (searchTravelShorts)
+```text
+days       = max(age in days, 1)
+popularity = min(log10(views + 1) / 7, 1)
+velocity   = min(log10(views / days + 1) / 5, 1)
+recency    = exp(-days / 60)
+engagement = 0.60 × popularity + 0.20 × velocity + 0.20 × recency
 ```
 
-## LangChain Implementation Details
+For example, a video with a model score of `0.8`, a keyword match, and
+engagement of `0.6` scores `0.80`. A spam match reduces that to `0.24`.
+Inspect `relevanceReason` on the server result for the model score, keyword
+match, engagement, age, and any spam flag.
 
-### Custom HuggingFace Adapter
+## Inference and retries
 
-`ChatHuggingFaceAdapter` extends `BaseChatModel` from `@langchain/core`:
-- Wraps `@huggingface/inference` InferenceClient
-- Converts LangChain messages to HF chat completion format
-- Returns `AIMessage` responses compatible with chains
+The [Hugging Face adapter](lib/llm/hf-adapter.ts) sends chat requests to
+`Qwen/Qwen2.5-7B-Instruct`. The [model configuration](lib/llm/config.ts)
+sets separate parameters for the two chains.
 
-### Prompt Engineering
+| Chain | Temperature | Maximum output tokens | Configured timeout |
+| --- | ---: | ---: | ---: |
+| Query expansion | 0.2 | 300 | 30 seconds |
+| Batch relevance | 0 | 600 | 60 seconds |
 
-Both prompts use strict JSON-only instructions:
-- "You ONLY respond with valid JSON, no explanations or markdown"
-- Provides exact expected structure: `{"queries": [...]}` or `{"scores": [...]}`
-- Includes examples in prompts to guide output format
+Each chain attempts an operation up to three times when it throws, waiting
+two seconds before the second attempt and four before the third. These
+retries apply to inference. The YouTube search loop skips failed searches.
 
-### JSON Parsing Strategy
+The parser tries plain JSON, Markdown code fences, and balanced JSON objects
+or arrays embedded in text. It accepts bare arrays and objects with a
+`queries` or `scores` array. An unreadable response uses the fallback for
+that stage without retrying the parse through another model call.
 
-Multi-stage fallback parsing without regex:
-1. Try direct `JSON.parse()` on trimmed response
-2. Strip markdown code blocks (` ```json ` and ` ``` `)
-3. Extract balanced JSON object/array using character-by-character parsing
-   - Tracks `{` / `}` or `[` / `]` depth
-   - Handles string escaping and quotes properly
-4. Return `null` if all strategies fail (triggers fallback scores)
+## Troubleshoot a search
 
-### Retry Configuration
+Use the server logs and the result fields to identify which stage failed.
 
-- **Max Attempts**: 3
-- **Base Delay**: 2000ms
-- **Exponential Backoff**: `delay = min(baseDelay × 2^(attempt-1), maxDelay)`
-- **Max Delay**: 10000ms
-- **Applied to**: Query expansion and batch relevance check
-
-### Timeouts
-
-- **Query Expansion**: 30 seconds
-- **Batch Relevance**: 60 seconds (longer for batch operations)
-
-## Performance Optimizations
-
-1. **Parallel Transcript Fetching**: 5 concurrent requests using `p-limit`
-2. **Batch Scoring**: All videos scored in single LLM call (vs. per-video calls)
-3. **Channel Avatar Batching**: Up to 50 channel IDs per API request
-4. **Query Limit**: Only top 5 expanded queries used (out of 10 generated)
-5. **Transcript Truncation**: First 1000 chars only (reduces LLM context size)
-
-## Error Handling
-
-- **Missing API Keys**: Falls back to mock search results
-- **LLM Failures**: Returns original query (expansion) or empty array (scoring)
-- **Network Errors**: Retries with exponential backoff
-- **Parse Failures**: Uses fallback scores (0.5 for relevance)
+| Symptom | What to check |
+| --- | --- |
+| Sample cards appear | Set `YOUTUBE_API_KEY` and restart the server. |
+| Live searches return no videos | Check the key and YouTube API access. If all searches fail or an uncaught pipeline error reaches the action's error handler, the action returns an empty list. |
+| Searches are slow and scores show `LLM=0.50` | Check `HF_TOKEN` and the LangChain retry logs. Missing scores also default to `0.5`. |
+| A video has no avatar or transcript | The action can still rank the video. Avatar failures omit the image, and transcript failures supply empty text. |

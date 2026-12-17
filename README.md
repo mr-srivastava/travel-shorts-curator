@@ -1,83 +1,87 @@
 # Travel Curator
 
-Travel Curator is a modern web application built with **Next.js** and **shadcn/ui** that helps users discover relevant travel-related YouTube Shorts. Users can search for a city or country, and the app fetches curated short videos using the YouTube Data API, ensuring the content is truly travel-focused through LLM-powered relevance scoring.
+Search for a destination, preview short YouTube videos, and export your
+selection as JSON. You can try the interface with sample data before you
+configure live search.
 
-## Features
+## Run locally
 
-- Clean, premium dashboard UI with dark-mode support
-- Search bar to query destinations
-- LangChain-powered query expansion and relevance filtering
-- Automatic relevance scoring based on video metadata, transcripts, and LLM analysis
-- Responsive grid of short video cards with embedded player modal
-- Fast development experience with hot-module replacement
+The project uses Next.js, React, and Tailwind CSS. The verified development
+setup uses Node.js 24 and pnpm 12. Run these commands from the project root.
 
-## How It Works
-
-### LangChain Pipeline
-
-The app uses LangChain TS with a HuggingFace adapter for intelligent video curation:
-
-1. **Query Expansion** – User queries are expanded into 10 alternative search terms using a LangChain `RunnableSequence` chain
-2. **YouTube Search** – Each expanded query searches YouTube for shorts
-3. **Batch Relevance Scoring** – All videos are scored in a single LLM call with structured JSON output
-4. **Final Ranking** – Combines LLM score (70%), keyword matching (15%), and engagement factor (15%)
-
-### Scoring Criteria
-
-- `1.0` = Highly relevant (itineraries, places, food, guides, vlogs)
-- `0.5` = Partially relevant (vibes, lifestyle, partial travel content)
-- `0.0` = Not relevant (pranks, memes, unrelated)
-
-See [GET_RELEVANT_SHORTS.md](./GET_RELEVANT_SHORTS.md) for detailed pipeline documentation.
-
-## Getting Started
-
-```bash
-# Install dependencies
-pnpm install
-
-# Create a .env.local file with required keys
-cat <<EOF > .env.local
-YOUTUBE_API_KEY=your_youtube_api_key
-HF_TOKEN=your_huggingface_api_token
-EOF
-
-# Run the development server
+```sh
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open <http://localhost:3000> in your browser.
+Open <http://localhost:3000> and search for a destination such as Kyoto.
+With no `YOUTUBE_API_KEY`, the app returns sample cards. Use them to test
+selection and export. Their placeholder IDs won't play real videos.
 
-## Environment Variables
+## Enable live search
 
-| Variable | Description |
-|----------|-------------|
-| `YOUTUBE_API_KEY` | YouTube Data API key |
-| `HF_TOKEN` | HuggingFace API token for LLM inference |
+Create or edit `.env.local` in the project root. Set these server-side values
+and restart the development server. Keep this file out of version control.
 
-## Tech Stack
-
-- **Next.js** – React framework for server-side rendering and routing
-- **shadcn/ui** – Component library for a polished UI
-- **LangChain TS** – LLM orchestration with `RunnableSequence` chains
-- **HuggingFace Inference** – LLM backend via custom `ChatHuggingFaceAdapter`
-- **YouTube Data API** – Fetches video details and captions
-
-## Project Structure
-
-```
-lib/llm/
-├── langchain.ts    # LangChain chains (expandQuery, batchRelevanceCheck)
-├── hf-adapter.ts   # ChatHuggingFaceAdapter for @langchain/core
-├── config.ts       # Model config, timeouts, retry settings
-├── schemas.ts      # Zod schemas for validation
-└── index.ts        # Public exports
+```dotenv
+YOUTUBE_API_KEY=your_youtube_data_api_key
+HF_TOKEN=your_hugging_face_token
 ```
 
-## Learn More
+- **YouTube Data API** — Use a key with access to the YouTube Data API v3.
+  An invalid key can produce empty results. Remove the key to use sample data.
+- **Hugging Face** — Use a token with inference access for query expansion
+  and relevance scoring. Without it, the app retries inference, searches
+  YouTube with the original query, and uses a neutral model score.
 
-- [Next.js Documentation](https://nextjs.org/docs)
-- [LangChain JS/TS](https://js.langchain.com/)
-- [shadcn/ui](https://ui.shadcn.com/)
-- [YouTube Data API Overview](https://developers.google.com/youtube/v3)
-- [HuggingFace Inference API](https://huggingface.co/docs/api-inference)
+See [How Travel Curator ranks videos](GET_RELEVANT_SHORTS.md) for the search
+steps, ranking formula, and troubleshooting guidance.
+
+## Export a selection
+
+Select individual cards or choose **Select All**. Choose **Copy** to put JSON
+on your clipboard or **Download JSON** to save the same data as
+`travel-videos-export-YYYY-MM-DD.json`. Export before submitting another
+search because each search clears the selection.
+
+The JSON array follows the order of the results. This example shows one
+selected video.
+
+```json
+[
+  {
+    "videoId": "example1234",
+    "url": "https://i.ytimg.com/vi/example1234/hqdefault.jpg",
+    "duration": 50,
+    "views": "705K Views",
+    "title": "A day in Kyoto",
+    "channelInfo": {
+      "url": null,
+      "navigation": null,
+      "userName": "Kyoto Walks"
+    }
+  }
+]
+```
+
+The top-level `url` points to the thumbnail. Use `videoId` to construct a
+watch link such as `https://www.youtube.com/shorts/example1234`.
+`duration` is in seconds and defaults to `0`. The app formats `views` for
+display and exports `"0 Views"` when the count is missing. The nested
+`channelInfo.url` holds the channel avatar URL when available.
+
+## Check a change
+
+Run the checks from the project root. The production build includes a
+TypeScript check and fetches Google Fonts.
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm lint` | Check the source with ESLint. |
+| `pnpm exec tsc --noEmit` | Check types without building the app. |
+| `pnpm build` | Build the production app. |
+| `pnpm start` | Serve the completed production build. |
+
+For a quick manual check, select two sample cards, copy the JSON, and
+download it. Verify both outputs contain the same two records in the same
+order. Submit a new search and confirm the selection clears.
