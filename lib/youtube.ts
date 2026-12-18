@@ -1,5 +1,5 @@
 import { YoutubeTranscript } from 'youtube-transcript';
-import { VideoResult, YouTubeSearchResponse, YouTubeStatsResponse, YouTubeChannelResponse } from './types';
+import type { VideoResult } from './types';
 
 export const TRAVEL_KEYWORDS = [
   'travel',
